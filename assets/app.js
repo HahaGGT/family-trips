@@ -1,0 +1,484 @@
+/* 我们家的旅行计划 —— 纯静态单页应用（无需构建） */
+(function () {
+  "use strict";
+
+  const CFG = window.SITE_CONFIG || {};
+  const app = document.getElementById("app");
+  const topnav = document.getElementById("topnav");
+  const WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const TYPE_ICON = { flight: "✈️", transit: "🚇", hotel: "🏨", sight: "📍", walk: "🚶", food: "🍜", shop: "🛍️", park: "🎢" };
+  const TABS = [
+    ["itinerary", "🗓️ 行程"],
+    ["stay", "🏨 住宿"],
+    ["food", "🍣 美食"],
+    ["shopping", "🛍️ 购物"],
+    ["events", "🎏 当地活动"],
+    ["todo", "✅ 预订清单"],
+    ["requests", "💬 家人请求"],
+    ["notes", "📝 说明"]
+  ];
+
+  const cache = {};
+  let map = null;
+  let reqCount = null;
+
+  document.getElementById("site-title").textContent = CFG.siteTitle || "我们家的旅行计划";
+
+  /* ---------- helpers ---------- */
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  async function getJSON(url) {
+    if (cache[url]) return cache[url];
+    const r = await fetch(url, { cache: "no-cache" });
+    if (!r.ok) throw new Error(url + " " + r.status);
+    return (cache[url] = await r.json());
+  }
+  function dayLabel(dateStr) {
+    const d = new Date(dateStr + "T12:00:00+09:00");
+    return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日 ${WEEK[d.getUTCDay()]}`;
+  }
+  function itemTime(day, it) { return new Date(`${day.date}T${it.time}:00+09:00`).getTime(); }
+  function todayIndex(trip) {
+    const now = Date.now();
+    return trip.days.findIndex((d) => {
+      const s = new Date(d.date + "T00:00:00+09:00").getTime();
+      return now >= s && now < s + 86400000;
+    });
+  }
+  function nowItemIndex(day) {
+    const now = Date.now();
+    let idx = -1;
+    day.items.forEach((it, i) => { if (itemTime(day, it) <= now) idx = i; });
+    return idx;
+  }
+  function countdown(startIso) {
+    const ms = new Date(startIso).getTime() - Date.now();
+    if (ms <= 0) return null;
+    return Math.ceil(ms / 86400000);
+  }
+  const gmap = (it) => `https://www.google.com/maps/search/?api=1&query=${it.lat},${it.lng}`;
+  const amap = (it) => `https://maps.apple.com/?ll=${it.lat},${it.lng}&q=${encodeURIComponent(it.title)}`;
+  const gdir = (a, b) => `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=transit`;
+  const issueNewUrl = (title) =>
+    `https://github.com/${CFG.owner}/${CFG.repo}/issues/new?template=request.yml` + (title ? `&title=${encodeURIComponent(title)}` : "");
+
+  function setRoute(parts) { location.hash = "#/" + parts.filter((p) => p !== undefined && p !== null && p !== "").join("/"); }
+
+  /* ---------- router ---------- */
+  window.addEventListener("hashchange", route);
+  route();
+
+  async function route() {
+    const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+    if (map) { map.remove(); map = null; }
+    try {
+      if (!parts.length) return renderHome();
+      return renderTrip(parts[0], parts[1] || "itinerary", parts[2]);
+    } catch (e) {
+      console.error(e);
+      app.innerHTML = `<div class="loading">页面加载出错：${esc(e.message)}</div>`;
+    }
+  }
+
+  /* ---------- home ---------- */
+  async function renderHome() {
+    topnav.innerHTML = `<a class="btn primary" href="${issueNewUrl("")}" target="_blank" rel="noopener">💬 提交规划请求</a>`;
+    const { trips } = await getJSON("trips/index.json");
+    const byYear = {};
+    trips.forEach((t) => (byYear[t.year] = byYear[t.year] || []).push(t));
+    const years = Object.keys(byYear).sort((a, b) => b - a);
+    app.innerHTML = `
+      <section class="home-hero">
+        <h1>一起去看世界 ✨</h1>
+        <p>每一次家庭旅行都在这里：每天的安排、地图路线、要预订的东西，还有全家人的想法。</p>
+      </section>
+      ${years.map((y) => `
+        <div class="year-label">${y}</div>
+        <div class="trip-grid">
+          ${byYear[y].map((t) => {
+            const cd = countdown(t.start);
+            return `
+            <a class="trip-card" href="#/${esc(t.id)}">
+              <div class="cover" style="background:${esc(t.cover)}">
+                <span>${esc(t.emoji)}</span>
+                <span class="pill">${cd ? `还有 ${cd} 天` : esc(t.status)}</span>
+              </div>
+              <div class="body">
+                <h3>${esc(t.title)}</h3>
+                <div class="meta">${esc(t.dates)} · ${esc(t.status)}</div>
+                <div class="summary">${esc(t.summary)}</div>
+              </div>
+            </a>`;
+          }).join("")}
+        </div>`).join("")}
+      <div class="year-label">下一次去哪？</div>
+      <div class="trip-grid">
+        <a class="trip-card new" href="${issueNewUrl("新旅行想法：")}" target="_blank" rel="noopener">
+          <div><div style="font-size:34px">＋</div>提一个新的旅行想法</div>
+        </a>
+      </div>`;
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- trip ---------- */
+  async function renderTrip(id, tab, sub) {
+    const trip = await getJSON(`trips/${encodeURIComponent(id)}.json`);
+    document.title = `${trip.title} · ${CFG.siteTitle || "旅行计划"}`;
+    topnav.innerHTML = `
+      <a class="btn ghost" href="#/">全部旅行</a>
+      <a class="btn primary" href="${issueNewUrl(`[${trip.title}] `)}" target="_blank" rel="noopener">💬 提交请求</a>`;
+    const cd = countdown(trip.start);
+    const ti = todayIndex(trip);
+
+    app.innerHTML = `
+      <section class="hero" style="background:${esc(trip.cover)}">
+        <div class="emoji">${esc(trip.emoji)}</div>
+        <h1>${esc(trip.title)}</h1>
+        <div class="sub">${esc(trip.subtitle)}${trip.travelers ? " · " + esc(trip.travelers) : ""}</div>
+        <div class="hero-chips">
+          ${cd ? `<span class="chip count">⏳ 距离出发还有 ${cd} 天</span>` : ti >= 0 ? `<span class="chip count">🎒 旅行中 · 第 ${ti + 1} 天</span>` : ""}
+          ${(trip.flights || []).map((f) => `<span class="chip">✈️ ${esc(f.label)}：${esc(f.text)}</span>`).join("")}
+          <span class="chip">📋 ${esc(trip.status)}</span>
+        </div>
+      </section>
+      <nav class="tabs" id="tabs">
+        ${TABS.map(([k, label]) => `<button class="tab ${k === tab ? "active" : ""}" data-tab="${k}">${label}${k === "requests" && reqCount ? `<span class="badge">${reqCount}</span>` : ""}</button>`).join("")}
+      </nav>
+      <section id="tab-body"></section>`;
+
+    app.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setRoute([id, b.dataset.tab])));
+    const body = document.getElementById("tab-body");
+
+    if (tab === "itinerary") {
+      let dayIdx = sub === undefined ? (ti >= 0 ? ti : "all") : sub === "all" ? "all" : parseInt(sub, 10);
+      if (dayIdx !== "all" && !(dayIdx >= 0 && dayIdx < trip.days.length)) dayIdx = "all";
+      renderItinerary(trip, body, dayIdx, ti);
+    } else if (tab === "stay") renderStay(trip, body);
+    else if (tab === "food") renderFood(trip, body);
+    else if (tab === "shopping") renderShopping(trip, body);
+    else if (tab === "events") renderEvents(trip, body);
+    else if (tab === "todo") renderTodo(trip, body);
+    else if (tab === "requests") renderRequests(trip, body);
+    else renderNotes(trip, body);
+
+    if (reqCount === null) loadRequests(trip).catch(() => {});
+  }
+
+  /* ---------- itinerary ---------- */
+  function renderItinerary(trip, body, dayIdx, ti) {
+    const chips = `
+      <div class="days">
+        <button class="day-chip ${dayIdx === "all" ? "active" : ""}" data-day="all" style="${dayIdx === "all" ? "background:var(--ink)" : ""}">
+          <div class="d">全部 ${trip.days.length} 天</div><div class="t">🗺️ 总览</div>
+        </button>
+        ${trip.days.map((d, i) => `
+          <button class="day-chip ${i === dayIdx ? "active" : ""}" data-day="${i}" style="${i === dayIdx ? `background:${d.color}` : ""}">
+            ${i === ti ? `<span class="today">今天</span>` : ""}
+            <div class="d">第${i + 1}天 · ${esc(dayLabel(d.date))}</div>
+            <div class="t">${esc(d.emoji)} ${esc(d.title)}</div>
+          </button>`).join("")}
+      </div>`;
+
+    if (dayIdx === "all") {
+      body.innerHTML = chips + `
+        <div class="overview">
+          <div class="ov-list">
+            ${trip.days.map((d, i) => `
+              <div class="ov-day" data-day="${i}" style="--c:${d.color}">
+                <div class="em">${esc(d.emoji)}</div>
+                <div>
+                  <div class="d">第${i + 1}天 · ${esc(dayLabel(d.date))}${d.holiday ? " · 🎌 " + esc(d.holiday) : ""}</div>
+                  <h3>${esc(d.title)}</h3>
+                  <div class="stops">${d.items.filter((x) => !x.hideMarker).map((x) => esc(x.title)).join(" → ")}</div>
+                </div>
+              </div>`).join("")}
+          </div>
+          <div class="map-wrap"><div class="map" id="map"></div>
+            <div class="map-actions"><span class="note">每种颜色代表一天，点击图上的点查看详情</span></div>
+          </div>
+        </div>`;
+      body.querySelectorAll(".ov-day").forEach((el) => el.addEventListener("click", () => setRoute([trip.id, "itinerary", el.dataset.day])));
+      bindDayChips(trip, body);
+      drawOverviewMap(trip);
+      return;
+    }
+
+    const day = trip.days[dayIdx];
+    const nowIdx = dayIdx === ti ? nowItemIndex(day) : -1;
+    let n = 0;
+    const markerNo = day.items.map((it) => (it.hideMarker ? null : ++n));
+    const prevPlace = (i) => { for (let j = i - 1; j >= 0; j--) if (!day.items[j].hideMarker) return day.items[j]; return null; };
+
+    body.innerHTML = chips + `
+      <div class="day-layout" style="--c:${day.color}">
+        <div>
+          <div class="day-head">
+            <div class="date">第${dayIdx + 1}天 · ${esc(dayLabel(day.date))}</div>
+            <h2>${esc(day.emoji)} ${esc(day.title)}</h2>
+            <div class="theme">${esc(day.theme || "")}</div>
+            <div class="facts">
+              ${day.holiday ? `<span class="fact hol">🎌 ${esc(day.holiday)}</span>` : ""}
+              ${day.hotel ? `<span class="fact">🏨 住：${esc(day.hotel)}</span>` : ""}
+              <span class="fact">📍 ${n} 个地点</span>
+            </div>
+          </div>
+          <ol class="timeline">
+            ${day.items.map((it, i) => {
+              const prev = prevPlace(i);
+              return `
+              <li class="stop ${i === nowIdx ? "now" : ""}" data-i="${i}">
+                <div class="time">${esc(it.time)}${it.end ? `<small>– ${esc(it.end)}</small>` : ""}</div>
+                ${markerNo[i] ? `<div class="dot">${markerNo[i]}</div>` : `<div class="dot sm"></div>`}
+                <div class="card">
+                  <h3><span class="type">${TYPE_ICON[it.type] || "📍"}</span>${esc(it.title)}${it.book ? `<span class="tag book">需预订</span>` : ""}</h3>
+                  ${it.move ? `<div class="move">${esc(it.move)}</div>` : ""}
+                  ${it.desc ? `<p>${esc(it.desc)}</p>` : ""}
+                  ${it.tips && it.tips.length ? `<ul class="tips">${it.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+                  ${it.hideMarker ? "" : `<div class="links">
+                    <a href="${gmap(it)}" target="_blank" rel="noopener">Google 地图</a>
+                    <a href="${amap(it)}" target="_blank" rel="noopener">苹果地图</a>
+                    ${prev && (prev.lat !== it.lat || prev.lng !== it.lng) ? `<a href="${gdir(prev, it)}" target="_blank" rel="noopener">🧭 从上一站导航</a>` : ""}
+                  </div>`}
+                </div>
+              </li>`;
+            }).join("")}
+          </ol>
+          <div class="map-actions">
+            ${dayIdx > 0 ? `<button class="btn" data-go="${dayIdx - 1}">← 前一天</button>` : ""}
+            ${dayIdx < trip.days.length - 1 ? `<button class="btn" data-go="${dayIdx + 1}">后一天 →</button>` : ""}
+            <a class="btn" href="${issueNewUrl(`[${trip.title}] 第${dayIdx + 1}天（${dayLabel(day.date)}）`)}" target="_blank" rel="noopener">💬 对这一天提建议</a>
+          </div>
+        </div>
+        <div class="map-wrap"><div class="map" id="map"></div>
+          <div class="map-actions"><span class="note">数字 = 当天顺序 · 线条为示意路线，实际请点“导航”</span></div>
+        </div>
+      </div>`;
+
+    bindDayChips(trip, body);
+    body.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => { setRoute([trip.id, "itinerary", b.dataset.go]); }));
+    const markers = drawDayMap(day, markerNo);
+    body.querySelectorAll(".stop").forEach((li) => {
+      li.querySelector(".card").addEventListener("click", (e) => {
+        if (e.target.closest("a")) return;
+        const i = +li.dataset.i;
+        body.querySelectorAll(".stop").forEach((x) => x.classList.toggle("focus", x === li));
+        const m = markers[i] || markers[day.items.slice(0, i).map((_, j) => j).reverse().find((j) => markers[j])];
+        if (m && map) { map.flyTo(m.getLatLng(), 15, { duration: 0.6 }); m.openPopup(); }
+        if (window.innerWidth <= 900) document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    });
+    if (nowIdx >= 0) setTimeout(() => body.querySelector(".stop.now").scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+  }
+
+  function bindDayChips(trip, body) {
+    body.querySelectorAll(".day-chip").forEach((b) => b.addEventListener("click", () => setRoute([trip.id, "itinerary", b.dataset.day])));
+    const act = body.querySelector(".day-chip.active");
+    if (act) act.scrollIntoView({ inline: "center", block: "nearest" });
+  }
+
+  /* ---------- maps ---------- */
+  function newMap(center) {
+    map = L.map("map", { zoomControl: true, scrollWheelZoom: false }).setView(center || [35.68, 139.76], 12);
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+      maxZoom: 19, subdomains: "abcd",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    }).addTo(map);
+    map.on("click", () => map.scrollWheelZoom.enable());
+    return map;
+  }
+  function numIcon(n, color) {
+    return L.divIcon({ className: "", html: `<div class="num-marker" style="background:${color}">${n}</div>`, iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, -14] });
+  }
+  function drawDayMap(day, markerNo) {
+    newMap();
+    const pts = [];
+    const markers = {};
+    day.items.forEach((it, i) => {
+      if (it.hideMarker || it.lat == null) return;
+      const ll = [it.lat, it.lng];
+      pts.push(ll);
+      markers[i] = L.marker(ll, { icon: numIcon(markerNo[i], day.color) })
+        .bindPopup(`<b>${esc(it.title)}</b><br>${esc(it.time)}${it.end ? " – " + esc(it.end) : ""}<br><a href="${gmap(it)}" target="_blank" rel="noopener">在 Google 地图中打开</a>`)
+        .addTo(map);
+    });
+    if (pts.length > 1) {
+      L.polyline(pts, { color: "#fff", weight: 8, opacity: 0.9 }).addTo(map);
+      L.polyline(pts, { color: day.color, weight: 4, opacity: 0.95, dashArray: "8 8" }).addTo(map);
+    }
+    const fit = () => { if (!map) return; map.invalidateSize(); if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 15 }); };
+    fit(); setTimeout(fit, 150);
+    return markers;
+  }
+  function drawOverviewMap(trip) {
+    newMap(trip.center);
+    const all = [];
+    trip.days.forEach((d, di) => {
+      const pts = d.items.filter((x) => !x.hideMarker && x.lat != null).map((x) => [x.lat, x.lng]);
+      if (pts.length > 1) L.polyline(pts, { color: d.color, weight: 4, opacity: 0.85 }).addTo(map);
+      d.items.forEach((it) => {
+        if (it.hideMarker || it.lat == null) return;
+        all.push([it.lat, it.lng]);
+        L.circleMarker([it.lat, it.lng], { radius: 7, color: "#fff", weight: 2, fillColor: d.color, fillOpacity: 1 })
+          .bindPopup(`<b>${esc(it.title)}</b><br>第${di + 1}天 · ${esc(dayLabel(d.date))} ${esc(it.time)}<br><a href="#/${esc(trip.id)}/itinerary/${di}">查看这一天 →</a>`)
+          .addTo(map);
+      });
+    });
+    const legend = L.control({ position: "bottomleft" });
+    legend.onAdd = () => {
+      const div = L.DomUtil.create("div");
+      div.style.cssText = "background:#fff;padding:8px 10px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.15);font-size:12px;line-height:1.7";
+      div.innerHTML = trip.days.map((d, i) => `<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${d.color};margin-right:6px"></span>第${i + 1}天 ${esc(d.title)}</div>`).join("");
+      return div;
+    };
+    legend.addTo(map);
+    // 聚焦东京市区（机场点很远，先看市区）
+    const city = all.filter((p) => p[0] > 35.6);
+    const fit = () => { if (!map) return; map.invalidateSize(); map.fitBounds(L.latLngBounds(city.length ? city : all).pad(0.15)); };
+    fit(); setTimeout(fit, 150);
+  }
+
+  /* ---------- other tabs ---------- */
+  function renderStay(trip, body) {
+    const s = trip.stay || {};
+    body.innerHTML = `
+      <div class="panel">
+        <h2>🏨 住在哪里</h2>
+        <p class="intro">${esc(s.intro || "")}</p>
+        <div class="grid">
+          ${(s.options || []).map((o) => `
+            <div class="tile">
+              <div class="k">${esc(o.tag)}</div>
+              <h3>${esc(o.name)}</h3>
+              <p>${esc(o.text)}</p>
+              <p><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.name)}" target="_blank" rel="noopener">在地图上查看 →</a></p>
+            </div>`).join("")}
+        </div>
+        ${s.note ? `<p class="note">⚠️ ${esc(s.note)}</p>` : ""}
+      </div>
+      <div class="panel">
+        <h2>🛏️ 每晚住哪</h2>
+        <div class="grid">
+          ${trip.days.filter((d) => d.hotel).map((d) => `<div class="tile"><div class="k">${esc(dayLabel(d.date))} 晚</div><p>${esc(d.hotel)}</p></div>`).join("")}
+        </div>
+      </div>`;
+  }
+  function renderFood(trip, body) {
+    const f = trip.food || {};
+    body.innerHTML = `
+      <div class="panel">
+        <h2>🍣 吃什么</h2>
+        <p class="intro">${esc(f.intro || "")}</p>
+        <div class="grid">
+          ${(f.items || []).map((x) => `
+            <div class="tile">
+              ${x.day ? `<div class="k"><a href="#/${esc(trip.id)}/itinerary/${x.day - 1}">第${x.day}天 · ${esc(dayLabel(trip.days[x.day - 1].date))}</a></div>` : `<div class="k">随时都可以</div>`}
+              <h3>${x.book ? "🔖 " : ""}${esc(x.name)}</h3>
+              <p>${esc(x.text)}</p>
+            </div>`).join("")}
+        </div>
+      </div>`;
+  }
+  function renderShopping(trip, body) {
+    const s = trip.shopping || {};
+    body.innerHTML = `
+      <div class="panel">
+        <h2>🛍️ 买什么 · 去哪买</h2>
+        <p class="intro">${esc(s.intro || "")}</p>
+        <div class="grid">
+          ${(s.groups || []).map((g) => `<div class="tile"><h3>${esc(g.title)}</h3><ul>${g.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("")}
+        </div>
+      </div>`;
+  }
+  function renderEvents(trip, body) {
+    const e = trip.events || {};
+    body.innerHTML = `
+      <div class="panel">
+        <h2>🎏 那几天附近有什么活动</h2>
+        <p class="intro">${esc(e.intro || "")}</p>
+        <div class="grid">
+          ${(e.items || []).map((x) => `<div class="tile"><div class="k">${esc(x.date)}</div><h3>${esc(x.name)}</h3><p>${esc(x.text)}</p></div>`).join("")}
+        </div>
+      </div>`;
+  }
+  function renderTodo(trip, body) {
+    const key = "todo:" + trip.id;
+    const state = JSON.parse(localStorage.getItem(key) || "{}");
+    body.innerHTML = `
+      <div class="panel">
+        <h2>✅ 需要提前预订 / 准备</h2>
+        <p class="intro">按时间提醒自己。勾选只保存在你自己的手机 / 电脑上。</p>
+        <ul class="checklist">
+          ${(trip.todo || []).map((t, i) => `
+            <li class="${state[i] ? "done" : ""}">
+              <input type="checkbox" data-i="${i}" ${state[i] ? "checked" : ""} aria-label="完成">
+              <span>${esc(t.text)}<span class="when">⏰ ${esc(t.when)}</span></span>
+            </li>`).join("")}
+        </ul>
+      </div>`;
+    body.querySelectorAll("input[type=checkbox]").forEach((cb) => cb.addEventListener("change", () => {
+      state[cb.dataset.i] = cb.checked;
+      localStorage.setItem(key, JSON.stringify(state));
+      cb.closest("li").classList.toggle("done", cb.checked);
+    }));
+  }
+  function renderNotes(trip, body) {
+    body.innerHTML = `
+      <div class="panel">
+        <h2>📝 规划时的假设</h2>
+        <ul class="steps">${(trip.assumptions || []).map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
+      </div>
+      <div class="panel">
+        <h2>🔁 备选方案</h2>
+        <div class="grid">
+          ${(trip.alternatives || []).map((a) => `<div class="tile"><h3>${esc(a.title)}</h3><p>${esc(a.text)}</p></div>`).join("")}
+        </div>
+      </div>`;
+  }
+
+  /* ---------- requests (GitHub Issues) ---------- */
+  async function fetchIssues() {
+    const url = `https://api.github.com/repos/${CFG.owner}/${CFG.repo}/issues?state=all&per_page=50`;
+    const r = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+    if (!r.ok) throw new Error("GitHub " + r.status);
+    return (await r.json()).filter((i) => !i.pull_request);
+  }
+  async function loadRequests(trip) {
+    const issues = await fetchIssues();
+    reqCount = issues.filter((i) => i.state === "open").length;
+    const tab = document.querySelector('.tab[data-tab="requests"]');
+    if (tab && reqCount) tab.insertAdjacentHTML("beforeend", `<span class="badge">${reqCount}</span>`);
+    return issues;
+  }
+  async function renderRequests(trip, body) {
+    body.innerHTML = `
+      <div class="panel">
+        <div class="req-hero">
+          <div>
+            <h2>💬 家人的规划请求</h2>
+            <p class="intro" style="margin:0">想加一个景点、改一个时间、想吃什么，都可以在这里提。我会根据请求更新行程。</p>
+          </div>
+          <a class="btn primary" href="${issueNewUrl(`[${trip.title}] `)}" target="_blank" rel="noopener">＋ 提交新请求</a>
+        </div>
+        <ol class="steps">
+          <li>点“提交新请求”，会打开 GitHub 的表单（第一次需要注册一个免费 GitHub 账号）。</li>
+          <li>选旅行和日期，写下想法，点 Submit。</li>
+          <li>处理后行程会更新，请求会标记为“已处理”。</li>
+        </ol>
+      </div>
+      <div class="panel" id="req-list"><p class="intro">正在读取请求…</p></div>`;
+    const box = document.getElementById("req-list");
+    try {
+      const issues = await fetchIssues();
+      if (!issues.length) { box.innerHTML = `<h2>请求列表</h2><p class="intro">还没有请求，来提第一个吧 🙂</p>`; return; }
+      box.innerHTML = `<h2>请求列表</h2>` + issues.map((i) => `
+        <div class="req">
+          <div class="t"><a href="${esc(i.html_url)}" target="_blank" rel="noopener">${esc(i.title)}</a>
+            <span class="lbl">${i.state === "open" ? "🟡 待处理" : "✅ 已处理"}</span></div>
+          <div class="m">${esc(i.user && i.user.login)} · ${new Date(i.created_at).toLocaleDateString("zh-CN")} · ${i.comments} 条回复</div>
+        </div>`).join("");
+    } catch (e) {
+      box.innerHTML = `<h2>请求列表</h2><p class="intro">暂时读不到列表（${esc(e.message)}）。<a href="https://github.com/${CFG.owner}/${CFG.repo}/issues" target="_blank" rel="noopener">直接去 GitHub 查看 →</a></p>`;
+    }
+  }
+})();

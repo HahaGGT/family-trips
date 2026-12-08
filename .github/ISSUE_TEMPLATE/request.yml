@@ -1,0 +1,60 @@
+name: 💬 规划请求 / 建议
+description: 想加景点、改时间、想吃什么、想买什么，都可以提
+title: "[东京 2027] "
+labels: ["规划请求"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢参与规划！写下你的想法，提交后行程会根据请求更新 ✨
+  - type: dropdown
+    id: trip
+    attributes:
+      label: 哪一次旅行？
+      options:
+        - 2027 东京（5/2–5/8）
+        - 新的旅行想法
+    validations:
+      required: true
+  - type: dropdown
+    id: day
+    attributes:
+      label: 哪一天？
+      options:
+        - 整个行程 / 不限
+        - 第1天 5/2 周日 抵达
+        - 第2天 5/3 周一 浅草 & 晴空塔
+        - 第3天 5/4 周二 明治神宫·原宿·涩谷
+        - 第4天 5/5 周三 筑地·丰洲·台场
+        - 第5天 5/6 周四 迪士尼海洋
+        - 第6天 5/7 周五 秋叶原·银座·去机场
+        - 第7天 5/8 周六 返程
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 什么类型？
+      options:
+        - 想加一个地方
+        - 想去掉 / 换掉一个安排
+        - 时间调整
+        - 吃的 / 餐厅
+        - 购物
+        - 住宿
+        - 其它问题
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: 具体说说
+      description: 越具体越好，比如地点名字、链接、为什么想去
+      placeholder: 例如：孩子想去池袋的宝可梦中心 MEGA TOKYO，能不能安排半天？
+    validations:
+      required: true
+  - type: input
+    id: who
+    attributes:
+      label: 你是谁？（可选，写称呼就行）
+      placeholder: 例如：妈妈 / 宝贝
