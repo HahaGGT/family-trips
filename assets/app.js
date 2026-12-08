@@ -59,7 +59,12 @@
   }
   const gmap = (it) => `https://www.google.com/maps/search/?api=1&query=${it.lat},${it.lng}`;
   const amap = (it) => `https://maps.apple.com/?ll=${it.lat},${it.lng}&q=${encodeURIComponent(it.title)}`;
-  const gdir = (a, b) => `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=transit`;
+  const gdir = (a, b, mode) => `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${mode || "transit"}`;
+  const MODES = {
+    walk: ["🚶", "步行", "walking"], subway: ["🚇", "地铁", "transit"], jr: ["🚃", "JR 电车", "transit"],
+    train: ["🚆", "电车", "transit"], monorail: ["🚝", "百合海鸥线", "transit"], taxi: ["🚕", "打车", "driving"], bus: ["🚌", "巴士", "transit"]
+  };
+  const modeOf = (leg) => MODES[leg.mode] || ["➡️", "前往", "transit"];
   const places = (items) => items.filter((x) => !x.hideMarker && x.lat != null);
   // 去掉连续重复的地点
   const dedupe = (pts) => pts.filter((p, i) => i === 0 || p.lat !== pts[i - 1].lat || p.lng !== pts[i - 1].lng);
@@ -237,24 +242,39 @@
           <ol class="timeline">
             ${day.items.map((it, i) => {
               const prev = prevPlace(i);
-              return `
+              const leg = it.leg;
+              const target = it.hideMarker ? null : it;
+              const md = leg ? modeOf(leg) : null;
+              const legHtml = leg ? `
+              <li class="leg">
+                <div></div><div class="leg-line"></div>
+                <div class="leg-box">
+                  <div class="leg-top"><span class="leg-mode">${md[0]} ${md[1]}</span>
+                    ${leg.min ? `<span>⏱ 约 ${leg.min} 分钟</span>` : ""}
+                    ${leg.fare ? `<span>💴 ${esc(leg.fare)}</span>` : ""}
+                    ${prev && target && (prev.lat !== target.lat || prev.lng !== target.lng) ? `<a href="${gdir(prev, target, md[2])}" target="_blank" rel="noopener">🧭 导航</a>` : ""}
+                  </div>
+                  <div class="leg-text">${esc(leg.text)}</div>
+                  ${leg.alt ? `<div class="leg-alt">或者：${esc(leg.alt)}</div>` : ""}
+                </div>
+              </li>` : "";
+              return legHtml + `
               <li class="stop ${i === nowIdx ? "now" : ""}" data-i="${i}">
                 <div class="time">${esc(it.time)}${it.end ? `<small>– ${esc(it.end)}</small>` : ""}</div>
                 ${markerNo[i] ? `<div class="dot">${markerNo[i]}</div>` : `<div class="dot sm"></div>`}
                 <div class="card">
                   <h3><span class="type">${TYPE_ICON[it.type] || "📍"}</span>${esc(it.title)}${it.book ? `<span class="tag book">需预订</span>` : ""}</h3>
-                  ${it.move ? `<div class="move">${esc(it.move)}</div>` : ""}
                   ${it.desc ? `<p>${esc(it.desc)}</p>` : ""}
                   ${it.tips && it.tips.length ? `<ul class="tips">${it.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
                   ${it.hideMarker ? "" : `<div class="links">
                     <a href="${gmap(it)}" target="_blank" rel="noopener">Google 地图</a>
                     <a href="${amap(it)}" target="_blank" rel="noopener">苹果地图</a>
-                    ${prev && (prev.lat !== it.lat || prev.lng !== it.lng) ? `<a href="${gdir(prev, it)}" target="_blank" rel="noopener">🧭 从上一站导航</a>` : ""}
                   </div>`}
                 </div>
               </li>`;
             }).join("")}
           </ol>
+          ${trip.fareNote ? `<p class="note">💴 ${esc(trip.fareNote)}</p>` : ""}
           <div class="map-actions">
             ${dayIdx > 0 ? `<button class="btn" data-go="${dayIdx - 1}">← 前一天</button>` : ""}
             ${dayIdx < trip.days.length - 1 ? `<button class="btn" data-go="${dayIdx + 1}">后一天 →</button>` : ""}
@@ -335,6 +355,18 @@
       markers[i] = L.marker(ll, { icon: numIcon(markerNo[i], day.color) })
         .bindPopup(`<b>${esc(it.title)}</b><br>${esc(it.time)}${it.end ? " – " + esc(it.end) : ""}<br><a href="${gmap(it)}" target="_blank" rel="noopener">在 Google 地图中打开</a>`)
         .addTo(map);
+    });
+    let last = null;
+    day.items.forEach((it) => {
+      if (it.hideMarker || it.lat == null) return;
+      if (last && it.leg && (last.lat !== it.lat || last.lng !== it.lng)) {
+        const md = modeOf(it.leg);
+        L.marker([(last.lat + it.lat) / 2, (last.lng + it.lng) / 2], {
+          icon: L.divIcon({ className: "", html: `<div class="leg-marker">${md[0]}${it.leg.min ? " " + it.leg.min + "分" : ""}</div>`, iconSize: null }),
+          interactive: false
+        }).addTo(map);
+      }
+      last = it;
     });
     if (pts.length > 1) {
       L.polyline(pts, { color: "#fff", weight: 8, opacity: 0.9 }).addTo(map);

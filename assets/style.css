@@ -235,3 +235,13 @@ main { max-width: 1280px; margin: 0 auto; padding: 0 clamp(14px, 3vw, 32px) 40px
 iframe.map { border: 0; width: 100%; display: block; }
 .map-wrap .map { height: calc(100vh - 200px); }
 @media (max-width: 900px) { .map-wrap .map { height: 50vh; } }
+/* ---------- transport legs ---------- */
+.leg { display: grid; grid-template-columns: 52px 26px 1fr; gap: 0 12px; margin: -4px 0 10px; }
+.leg-line { justify-self: center; width: 2px; }
+.leg-box { background: #eef2f9; border-radius: 12px; padding: 8px 12px; font-size: 13px; color: #2b3a55; }
+.leg-top { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-weight: 600; }
+.leg-mode { background: var(--indigo); color: #fff; border-radius: 8px; padding: 1px 8px; font-size: 12px; }
+.leg-text { margin-top: 3px; }
+.leg-alt { margin-top: 3px; color: var(--muted); }
+.leg-marker { background: #fff; border-radius: 10px; padding: 1px 6px; font-size: 11px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.25); transform: translate(-50%, -50%); display: inline-block; }
+@media (max-width: 900px) { .leg { grid-template-columns: 48px 26px 1fr; gap: 0 10px; } }
