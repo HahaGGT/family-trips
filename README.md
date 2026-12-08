@@ -16,6 +16,6 @@
 - `index.html` / `assets/app.js` / `assets/style.css`：网站本体（纯静态，无需构建）
 - `trips/*.json`：每次旅行的数据
 - `.github/ISSUE_TEMPLATE/request.yml`：规划请求表单
-- 地图：Leaflet + OpenStreetMap / CARTO 底图
+- 地图：Google 地图内嵌 + Leaflet/OpenStreetMap 编号路线图
 
 > 注意：这是公开仓库，不要写姓名、护照、订单号等隐私信息。

@@ -314,9 +314,9 @@
   /* ---------- maps ---------- */
   function newMap(center) {
     map = L.map("map", { zoomControl: true, scrollWheelZoom: false }).setView(center || [35.68, 139.76], 12);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-      maxZoom: 19, subdomains: "abcd",
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
     }).addTo(map);
     map.on("click", () => map.scrollWheelZoom.enable());
     return map;
