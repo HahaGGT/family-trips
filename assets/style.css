@@ -229,3 +229,9 @@ main { max-width: 1280px; margin: 0 auto; padding: 0 clamp(14px, 3vw, 32px) 40px
   .chip { font-size: 12px; }
   body { font-size: 14px; }
 }
+.map-switch { display: inline-flex; background: var(--paper); border-radius: 999px; padding: 4px; box-shadow: var(--shadow); margin-bottom: 10px; }
+.map-switch button { border: 0; background: transparent; padding: 6px 14px; border-radius: 999px; font-weight: 600; font-size: 13px; color: var(--muted); }
+.map-switch button.on { background: var(--ink); color: #fff; }
+iframe.map { border: 0; width: 100%; display: block; }
+.map-wrap .map { height: calc(100vh - 200px); }
+@media (max-width: 900px) { .map-wrap .map { height: 50vh; } }

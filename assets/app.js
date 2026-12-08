@@ -60,6 +60,17 @@
   const gmap = (it) => `https://www.google.com/maps/search/?api=1&query=${it.lat},${it.lng}`;
   const amap = (it) => `https://maps.apple.com/?ll=${it.lat},${it.lng}&q=${encodeURIComponent(it.title)}`;
   const gdir = (a, b) => `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=transit`;
+  const places = (items) => items.filter((x) => !x.hideMarker && x.lat != null);
+  // 去掉连续重复的地点
+  const dedupe = (pts) => pts.filter((p, i) => i === 0 || p.lat !== pts[i - 1].lat || p.lng !== pts[i - 1].lng);
+  const gRouteUrl = (pts) => "https://www.google.com/maps/dir/" + dedupe(pts).map((p) => `${p.lat},${p.lng}`).join("/");
+  const gRouteEmbed = (pts) => {
+    const d = dedupe(pts);
+    if (d.length < 2) return gPlaceEmbed(d[0]);
+    return `https://maps.google.com/maps?output=embed&saddr=${d[0].lat},${d[0].lng}&daddr=` + d.slice(1).map((p) => `${p.lat},${p.lng}`).join("+to:");
+  };
+  const gPlaceEmbed = (p) => `https://maps.google.com/maps?output=embed&z=16&q=${p.lat},${p.lng}(${encodeURIComponent(p.title)})`;
+  let mapMode = localStorage.getItem("mapMode") || "google";
   const issueNewUrl = (title) =>
     `https://github.com/${CFG.owner}/${CFG.repo}/issues/new?template=request.yml` + (title ? `&title=${encodeURIComponent(title)}` : "");
 
@@ -250,22 +261,45 @@
             <a class="btn" href="${issueNewUrl(`[${trip.title}] 第${dayIdx + 1}天（${dayLabel(day.date)}）`)}" target="_blank" rel="noopener">💬 对这一天提建议</a>
           </div>
         </div>
-        <div class="map-wrap"><div class="map" id="map"></div>
-          <div class="map-actions"><span class="note">数字 = 当天顺序 · 线条为示意路线，实际请点“导航”</span></div>
+        <div class="map-wrap">
+          <div class="map-switch">
+            <button data-mode="google" class="${mapMode === "google" ? "on" : ""}">Google 地图</button>
+            <button data-mode="route" class="${mapMode === "route" ? "on" : ""}">编号路线图</button>
+          </div>
+          <iframe class="map gmap" id="gmap" loading="lazy" referrerpolicy="no-referrer-when-downgrade" style="${mapMode === "google" ? "" : "display:none"}" src="${mapMode === "google" ? gRouteEmbed(places(day.items)) : ""}"></iframe>
+          <div class="map" id="map" style="${mapMode === "route" ? "" : "display:none"}"></div>
+          <div class="map-actions">
+            <a class="btn primary" href="${gRouteUrl(places(day.items))}" target="_blank" rel="noopener">🧭 在 Google 地图打开全天路线</a>
+            <span class="note">点左边任一地点，地图会跳过去</span>
+          </div>
         </div>
       </div>`;
 
     bindDayChips(trip, body);
     body.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => { setRoute([trip.id, "itinerary", b.dataset.go]); }));
-    const markers = drawDayMap(day, markerNo);
+    const gframe = document.getElementById("gmap");
+    let markers = {};
+    if (mapMode === "route") markers = drawDayMap(day, markerNo);
+    body.querySelectorAll(".map-switch button").forEach((b) => b.addEventListener("click", () => {
+      mapMode = b.dataset.mode; localStorage.setItem("mapMode", mapMode);
+      body.querySelectorAll(".map-switch button").forEach((x) => x.classList.toggle("on", x === b));
+      gframe.style.display = mapMode === "google" ? "" : "none";
+      document.getElementById("map").style.display = mapMode === "route" ? "" : "none";
+      if (mapMode === "google" && !gframe.getAttribute("src")) gframe.src = gRouteEmbed(places(day.items));
+      if (mapMode === "route" && !map) markers = drawDayMap(day, markerNo);
+    }));
     body.querySelectorAll(".stop").forEach((li) => {
       li.querySelector(".card").addEventListener("click", (e) => {
         if (e.target.closest("a")) return;
         const i = +li.dataset.i;
         body.querySelectorAll(".stop").forEach((x) => x.classList.toggle("focus", x === li));
         const m = markers[i] || markers[day.items.slice(0, i).map((_, j) => j).reverse().find((j) => markers[j])];
-        if (m && map) { map.flyTo(m.getLatLng(), 15, { duration: 0.6 }); m.openPopup(); }
-        if (window.innerWidth <= 900) document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "center" });
+        if (mapMode === "google") {
+          const it = day.items[i];
+          const pl = it.hideMarker ? places(day.items.slice(0, i)).pop() : it;
+          if (pl) gframe.src = gPlaceEmbed(pl);
+        } else if (m && map) { map.flyTo(m.getLatLng(), 15, { duration: 0.6 }); m.openPopup(); }
+        if (window.innerWidth <= 900) document.querySelector(".map-wrap").scrollIntoView({ behavior: "smooth", block: "center" });
       });
     });
     if (nowIdx >= 0) setTimeout(() => body.querySelector(".stop.now").scrollIntoView({ behavior: "smooth", block: "center" }), 300);
