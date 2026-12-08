@@ -309,7 +309,8 @@
                   ${it.tips && it.tips.length ? `<ul class="tips">${it.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
                   ${it.hideMarker ? "" : `<div class="links">
                     <a href="${gmap(it)}" target="_blank" rel="noopener">Google 地图</a>
-                    <a href="${amap(it)}" target="_blank" rel="noopener">苹果地图</a>
+                    <a href="${amap(it)}" target="_blank" rel="noopener">苹果地图</a>${it.url ? `
+                    <a href="${esc(it.url)}" target="_blank" rel="noopener">订票 →</a>` : ""}
                   </div>`}
                 </div>
               </li>`;
@@ -553,6 +554,7 @@
               <h3>${esc(o.name)}</h3>
               <p>${esc(o.text)}</p>
               <p><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.name)}" target="_blank" rel="noopener">在地图上查看 →</a></p>
+              ${o.url ? `<p><a href="${esc(o.url)}" target="_blank" rel="noopener">订房 →</a></p>` : ""}
             </div>`).join("")}
         </div>
         ${s.note ? `<p class="note">⚠️ ${esc(s.note)}</p>` : ""}
@@ -575,7 +577,7 @@
             <div class="tile">
               ${x.day ? `<div class="k"><a href="#/${esc(trip.id)}/itinerary/${x.day - 1}">第${x.day}天 · ${esc(dayLabel(trip.days[x.day - 1].date))}</a></div>` : `<div class="k">随时都可以</div>`}
               <h3>${x.book ? "🔖 " : ""}${esc(x.name)}</h3>
-              <p>${esc(x.text)}</p>
+              <p>${esc(x.text)}</p>${x.url ? `<p><a href="${esc(x.url)}" target="_blank" rel="noopener">订票 →</a></p>` : ""}
             </div>`).join("")}
         </div>
       </div>`;
@@ -613,7 +615,7 @@
           ${(trip.todo || []).map((t, i) => `
             <li class="${state[i] ? "done" : ""}">
               <input type="checkbox" data-i="${i}" ${state[i] ? "checked" : ""} aria-label="完成">
-              <span>${esc(t.text)}<span class="when">⏰ ${esc(t.when)}</span></span>
+              <span>${esc(t.text)}<span class="when">⏰ ${esc(t.when)}</span>${t.url ? ` <a href="${esc(t.url)}" target="_blank" rel="noopener">订票 →</a>` : ""}</span>
             </li>`).join("")}
         </ul>
       </div>`;
