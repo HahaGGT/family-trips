@@ -9,6 +9,7 @@
   const TYPE_ICON = { flight: "✈️", transit: "🚇", hotel: "🏨", sight: "📍", walk: "🚶", food: "🍜", shop: "🛍️", park: "🎢" };
   const TABS = [
     ["itinerary", "🗓️ 行程"],
+    ["advice", "💡 建议"],
     ["stay", "🏨 住宿"],
     ["food", "🍣 美食"],
     ["shopping", "🛍️ 购物"],
@@ -78,6 +79,36 @@
   let mapMode = localStorage.getItem("mapMode2") || "route";
   const CAT = { shop: ["🛍️", "#d9822b"], kids: ["🧸", "#e0607a"], sight: ["🌸", "#3f8f6b"], food: ["🍙", "#c48a2c"] };
   let nearbyMarkers = [];
+  let curTrip = null;
+  function distM(a, b) {
+    const R0 = 6371000, toR = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * toR, dLng = (b.lng - a.lng) * toR;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * toR) * Math.cos(b.lat * toR) * Math.sin(dLng / 2) ** 2;
+    return 2 * R0 * Math.asin(Math.sqrt(h));
+  }
+  const walkMin = (m) => Math.max(1, Math.round((m * 1.3) / 80));
+  const fmtDist = (m) => (m < 1000 ? `${Math.round(m / 50) * 50} 米` : `${(m / 1000).toFixed(1)} 公里`);
+  function computeNearby(trip, day) {
+    const radius = (trip.spotRadiusKm || 2) * 1000;
+    let centers = day.items.filter((x) => !x.hideMarker && !x.hotel && x.type !== "flight");
+    if (!centers.length) centers = day.items.filter((x) => !x.hideMarker);
+    const out = [];
+    (trip.spots || []).forEach((sp) => {
+      let best = null;
+      centers.forEach((c) => { const d = distM(c, sp); if (!best || d < best.d) best = { d, c }; });
+      if (best && best.d <= radius && best.d > 40) out.push(Object.assign({}, sp, { dist: best.d, near: best.c.title }));
+    });
+    return out.sort((a, b) => a.dist - b.dist);
+  }
+  const AREAS = [
+    ["银座", 35.6717, 139.7650, 1], ["东京站", 35.6812, 139.7671, 1], ["日本桥", 35.6840, 139.7760, 2], ["筑地", 35.6655, 139.7700, 2],
+    ["浅草", 35.7148, 139.7967, 1], ["晴空塔", 35.7101, 139.8107, 1], ["上野", 35.7138, 139.7773, 1], ["秋叶原", 35.6984, 139.7731, 1],
+    ["新宿", 35.6896, 139.7006, 1], ["涩谷", 35.6580, 139.7016, 1], ["原宿", 35.6702, 139.7027, 1], ["表参道", 35.6654, 139.7121, 2],
+    ["池袋", 35.7295, 139.7109, 1], ["六本木", 35.6628, 139.7314, 2], ["东京塔", 35.6586, 139.7454, 2], ["台场", 35.6270, 139.7750, 1],
+    ["丰洲", 35.6530, 139.7960, 1], ["品川", 35.6285, 139.7388, 2], ["中野", 35.7058, 139.6657, 1], ["吉祥寺", 35.7031, 139.5797, 1],
+    ["三鹰", 35.7027, 139.5607, 2], ["羽田机场", 35.5494, 139.7798, 1], ["皇居", 35.6852, 139.7528, 1]
+  ];
+  const YAMANOTE = [[35.6812,139.7671],[35.6917,139.7709],[35.6984,139.7731],[35.7075,139.7748],[35.7138,139.7773],[35.7211,139.7780],[35.7281,139.7710],[35.7320,139.7668],[35.7381,139.7608],[35.7365,139.7470],[35.7334,139.7393],[35.7317,139.7287],[35.7295,139.7109],[35.7212,139.7066],[35.7128,139.7038],[35.7012,139.7000],[35.6896,139.7006],[35.6830,139.7020],[35.6702,139.7027],[35.6580,139.7016],[35.6467,139.7101],[35.6339,139.7157],[35.6262,139.7236],[35.6197,139.7286],[35.6285,139.7388],[35.6355,139.7407],[35.6457,139.7476],[35.6555,139.7570],[35.6663,139.7583],[35.6750,139.7630],[35.6812,139.7671]];
   const issueNewUrl = (title) =>
     `https://github.com/${CFG.owner}/${CFG.repo}/issues/new?template=request.yml` + (title ? `&title=${encodeURIComponent(title)}` : "");
 
@@ -142,6 +173,7 @@
   /* ---------- trip ---------- */
   async function renderTrip(id, tab, sub) {
     const trip = await getJSON(`trips/${encodeURIComponent(id)}.json`);
+    curTrip = trip;
     document.title = `${trip.title} · ${CFG.siteTitle || "旅行计划"}`;
     topnav.innerHTML = `
       <a class="btn ghost" href="#/">全部旅行</a>
@@ -158,6 +190,7 @@
           ${cd ? `<span class="chip count">⏳ 距离出发还有 ${cd} 天</span>` : ti >= 0 ? `<span class="chip count">🎒 旅行中 · 第 ${ti + 1} 天</span>` : ""}
           ${(trip.flights || []).map((f) => `<span class="chip">✈️ ${esc(f.label)}：${esc(f.text)}</span>`).join("")}
           <span class="chip">📋 ${esc(trip.status)}</span>
+          ${trip.advice ? `<a class="chip" href="#/${esc(trip.id)}/advice">💡 ${trip.advice.length} 条规划建议 · ${(trip.questions || []).length} 个待确认问题 →</a>` : ""}
         </div>
       </section>
       <nav class="tabs" id="tabs">
@@ -172,7 +205,8 @@
       let dayIdx = sub === undefined ? (ti >= 0 ? ti : "all") : sub === "all" ? "all" : parseInt(sub, 10);
       if (dayIdx !== "all" && !(dayIdx >= 0 && dayIdx < trip.days.length)) dayIdx = "all";
       renderItinerary(trip, body, dayIdx, ti);
-    } else if (tab === "stay") renderStay(trip, body);
+    } else if (tab === "advice") renderAdvice(trip, body);
+    else if (tab === "stay") renderStay(trip, body);
     else if (tab === "food") renderFood(trip, body);
     else if (tab === "shopping") renderShopping(trip, body);
     else if (tab === "events") renderEvents(trip, body);
@@ -223,6 +257,8 @@
     }
 
     const day = trip.days[dayIdx];
+    day.nearby = computeNearby(trip, day);
+    const hotel = day.hotelRef && trip.hotels ? trip.hotels[day.hotelRef] : null;
     const nowIdx = dayIdx === ti ? nowItemIndex(day) : -1;
     let n = 0;
     const markerNo = day.items.map((it) => (it.hideMarker ? null : ++n));
@@ -237,7 +273,8 @@
             <div class="theme">${esc(day.theme || "")}</div>
             <div class="facts">
               ${day.holiday ? `<span class="fact hol">🎌 ${esc(day.holiday)}</span>` : ""}
-              ${day.hotel ? `<span class="fact">🏨 住：${esc(day.hotel)}</span>` : ""}
+              ${hotel ? `<span class="fact">🏨 住：${esc(hotel.name)}${hotel.provisional ? "（暂定）" : ""}</span>` : ""}
+              ${day.nearby.length ? `<span class="fact">✨ 附近 ${trip.spotRadiusKm || 2} 公里内 ${day.nearby.length} 个好去处</span>` : ""}
               <span class="fact">📍 ${n} 个地点</span>
             </div>
           </div>
@@ -265,7 +302,8 @@
                 <div class="time">${esc(it.time)}${it.end ? `<small>– ${esc(it.end)}</small>` : ""}</div>
                 ${markerNo[i] ? `<div class="dot">${markerNo[i]}</div>` : `<div class="dot sm"></div>`}
                 <div class="card">
-                  <h3><span class="type">${TYPE_ICON[it.type] || "📍"}</span>${esc(it.title)}${it.book ? `<span class="tag book">需预订</span>` : ""}</h3>
+                  <h3><span class="type">${TYPE_ICON[it.type] || "📍"}</span>${esc(it.title)}${it.book ? `<span class="tag book">需预订</span>` : ""}${it.hotel && trip.hotels && trip.hotels[it.hotel].provisional ? `<span class="tag prov">暂定酒店</span>` : ""}</h3>
+                  ${it.hotel && trip.hotels ? `<div class="hours">🏨 ${esc(trip.hotels[it.hotel].name)}</div>` : ""}
                   ${it.hours ? `<div class="hours">🕘 ${esc(it.hours)}</div>` : ""}
                   ${it.desc ? `<p>${esc(it.desc)}</p>` : ""}
                   ${it.tips && it.tips.length ? `<ul class="tips">${it.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
@@ -280,13 +318,13 @@
           ${trip.fareNote ? `<p class="note">💴 ${esc(trip.fareNote)}</p>` : ""}
           ${day.nearby && day.nearby.length ? `
           <div class="panel nearby">
-            <h2>📍 附近还值得逛</h2>
-            <p class="intro">离今天的行程不远，有空可以顺路去。地图上用小图标标出来了，点一下看位置。</p>
+            <h2>✨ 今天行程 ${trip.spotRadiusKm || 2} 公里内还值得逛的</h2>
+            <p class="intro">按离行程的远近排序，有空就顺路去。地图上用小图标标出来了，点一下看位置。</p>
             <div class="nb-list">
               ${day.nearby.map((nb, k) => `
                 <div class="nb" data-k="${k}">
                   <span class="nb-ic" style="background:${(CAT[nb.cat] || CAT.sight)[1]}">${(CAT[nb.cat] || CAT.sight)[0]}</span>
-                  <div><b>${esc(nb.name)}</b><div class="nb-h">🕘 ${esc(nb.hours)}</div><div class="nb-t">${esc(nb.text)}</div></div>
+                  <div><b>${esc(nb.name)}</b><div class="nb-d">距「${esc(nb.near)}」约 ${fmtDist(nb.dist)} · 步行约 ${walkMin(nb.dist)} 分钟</div><div class="nb-h">🕘 ${esc(nb.hours)}</div><div class="nb-t">${esc(nb.text)}</div></div>
                 </div>`).join("")}
             </div>
             ${trip.hoursNote ? `<p class="note">⚠️ ${esc(trip.hoursNote)}</p>` : ""}
@@ -306,7 +344,7 @@
           <div class="map" id="map" style="${mapMode === "route" ? "" : "display:none"}"></div>
           <div class="map-actions">
             <a class="btn primary" href="${gRouteUrl(places(day.items))}" target="_blank" rel="noopener">🧭 在 Google 地图打开全天路线</a>
-            <span class="note">点左边任一地点，地图会跳过去</span>
+            <span class="note">点左边任一地点，地图会跳过去并画出 2 公里范围</span>
           </div>
         </div>
       </div>`;
@@ -334,7 +372,11 @@
           const it = day.items[i];
           const pl = it.hideMarker ? places(day.items.slice(0, i)).pop() : it;
           if (pl) gframe.src = gPlaceEmbed(pl);
-        } else if (m && map) { map.flyTo(m.getLatLng(), 15, { duration: 0.6 }); m.openPopup(); }
+        } else if (m && map) {
+          if (window._circle) window._circle.remove();
+          window._circle = L.circle(m.getLatLng(), { radius: (trip.spotRadiusKm || 2) * 1000, color: day.color, weight: 1.5, dashArray: "6 6", fillOpacity: 0.04, interactive: false }).addTo(map);
+          map.flyToBounds(window._circle.getBounds(), { duration: 0.6 }); m.openPopup();
+        }
         if (window.innerWidth <= 900) document.querySelector(".map-wrap").scrollIntoView({ behavior: "smooth", block: "center" });
       });
     });
@@ -356,11 +398,35 @@
   /* ---------- maps ---------- */
   function newMap(center) {
     map = L.map("map", { zoomControl: true, scrollWheelZoom: false }).setView(center || [35.68, 139.76], 12);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-    }).addTo(map);
+    const esriAttr = 'Tiles &copy; Esri';
+    const clean = L.layerGroup([
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 16, maxZoom: 19, attribution: esriAttr }),
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 16, maxZoom: 19, opacity: 0.7 })
+    ]);
+    const street = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+    clean.addTo(map);
+    // 山手线环线（帮助认路）
+    const yam = L.layerGroup([L.polyline(YAMANOTE, { color: "#80c241", weight: 5, opacity: 0.55, interactive: false })]);
+    YAMANOTE.slice(0, -1).forEach((p) => L.circleMarker(p, { radius: 3, color: "#80c241", weight: 2, fillColor: "#fff", fillOpacity: 1, interactive: false }).addTo(yam));
+    yam.addTo(map);
+    // 中文区域名
+    const areas = L.layerGroup(AREAS.map(([n, la, ln, lv]) => L.marker([la, ln], {
+      icon: L.divIcon({ className: "", html: `<div class="area-label lv${lv}">${n}</div>`, iconSize: null }), interactive: false, zIndexOffset: -500
+    })));
+    areas.addTo(map);
+    // 酒店
+    const hotels = L.layerGroup();
+    if (curTrip && curTrip.hotels) Object.values(curTrip.hotels).forEach((h) => {
+      L.marker([h.lat, h.lng], {
+        icon: L.divIcon({ className: "", html: `<div class="hotel-marker">🏨 ${esc(h.short || "酒店")}${h.provisional ? "<small>暂定</small>" : ""}</div>`, iconSize: null }),
+        zIndexOffset: 500
+      }).bindPopup(`<b>${esc(h.name)}</b>${h.provisional ? "（暂定）" : ""}<br>${esc(h.nights || "")}<br>${esc(h.note || "")}`).addTo(hotels);
+    });
+    hotels.addTo(map);
+    L.control.layers({ "简洁地图": clean, "详细街道": street }, { "中文地名": areas, "山手线（绿色环线）": yam, "酒店": hotels }, { position: "bottomright", collapsed: true }).addTo(map);
     map.on("click", () => map.scrollWheelZoom.enable());
+    const setZoomClass = () => { const c = map.getContainer(); c.classList.toggle("z-far", map.getZoom() < 12); c.classList.toggle("z-near", map.getZoom() >= 15); };
+    map.on("zoomend", setZoomClass); setZoomClass();
     return map;
   }
   function numIcon(n, color) {
@@ -375,8 +441,10 @@
       const ll = [it.lat, it.lng];
       pts.push(ll);
       markers[i] = L.marker(ll, { icon: numIcon(markerNo[i], day.color) })
+
         .bindPopup(`<b>${esc(it.title)}</b><br>${esc(it.time)}${it.end ? " – " + esc(it.end) : ""}${it.hours ? "<br>🕘 " + esc(it.hours) : ""}<br><a href="${gmap(it)}" target="_blank" rel="noopener">在 Google 地图中打开</a>`)
         .addTo(map);
+      if (!it.hotel) markers[i].bindTooltip(esc(it.title.split(" · ")[0].split("（")[0].split(" & ")[0]), { permanent: true, direction: "right", offset: [12, 0], className: "stop-label" });
     });
     let last = null;
     day.items.forEach((it) => {
@@ -399,7 +467,7 @@
       return L.marker([nb.lat, nb.lng], {
         icon: L.divIcon({ className: "", html: `<div class="nb-marker" style="border-color:${c[1]}">${c[0]}</div>`, iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] }),
         zIndexOffset: -100
-      }).bindPopup(`<b>${esc(nb.name)}</b><br>🕘 ${esc(nb.hours)}<br>${esc(nb.text)}<br><a href="${gmap({ lat: nb.lat, lng: nb.lng })}" target="_blank" rel="noopener">在 Google 地图中打开</a>`).addTo(map);
+      }).bindPopup(`<b>${esc(nb.name)}</b><br>距「${esc(nb.near)}」约 ${fmtDist(nb.dist)}<br>🕘 ${esc(nb.hours)}<br>${esc(nb.text)}<br><a href="${gmap({ lat: nb.lat, lng: nb.lng })}" target="_blank" rel="noopener">在 Google 地图中打开</a>`).addTo(map);
     });
     addLocate();
     const fit = () => { if (!map) return; map.invalidateSize(); const all = pts.concat((day.nearby || []).map((n) => [n.lat, n.lng])); if (all.length) map.fitBounds(L.latLngBounds(all).pad(0.12), { maxZoom: 15 }); };
@@ -457,6 +525,21 @@
   }
 
   /* ---------- other tabs ---------- */
+  function renderAdvice(trip, body) {
+    body.innerHTML = `
+      ${(trip.questions || []).length ? `<div class="panel">
+        <h2>❓ 需要你们确认的</h2>
+        <p class="intro">回答这些问题能让行程更准确，可以直接在“家人请求”里回复。</p>
+        <ul class="steps">${trip.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>
+      </div>` : ""}
+      <div class="panel">
+        <h2>💡 规划建议</h2>
+        <p class="intro">规划过程中我想到的提醒和优化，会持续更新。</p>
+        <div class="grid">
+          ${(trip.advice || []).map((a) => `<div class="tile"><h3>${esc(a.icon)} ${esc(a.title)}</h3><p>${esc(a.text)}</p></div>`).join("")}
+        </div>
+      </div>`;
+  }
   function renderStay(trip, body) {
     const s = trip.stay || {};
     body.innerHTML = `
@@ -477,7 +560,7 @@
       <div class="panel">
         <h2>🛏️ 每晚住哪</h2>
         <div class="grid">
-          ${trip.days.filter((d) => d.hotel).map((d) => `<div class="tile"><div class="k">${esc(dayLabel(d.date))} 晚</div><p>${esc(d.hotel)}</p></div>`).join("")}
+          ${trip.days.filter((d) => d.hotelRef).map((d) => { const h = trip.hotels[d.hotelRef]; return `<div class="tile"><div class="k">${esc(dayLabel(d.date))} 晚</div><p>${esc(h.name)}${h.provisional ? " <b>（暂定）</b>" : ""}</p></div>`; }).join("")}
         </div>
       </div>`;
   }
