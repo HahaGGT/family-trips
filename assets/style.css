@@ -245,3 +245,14 @@ iframe.map { border: 0; width: 100%; display: block; }
 .leg-alt { margin-top: 3px; color: var(--muted); }
 .leg-marker { background: #fff; border-radius: 10px; padding: 1px 6px; font-size: 11px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.25); transform: translate(-50%, -50%); display: inline-block; }
 @media (max-width: 900px) { .leg { grid-template-columns: 48px 26px 1fr; gap: 0 10px; } }
+/* ---------- hours & nearby ---------- */
+.card .hours { font-size: 12px; color: #5b6472; margin-top: 6px; }
+.panel.nearby { margin-top: 20px; }
+.nb-list { display: grid; gap: 10px; }
+.nb { display: grid; grid-template-columns: 34px 1fr; gap: 10px; padding: 10px 12px; background: var(--bg); border-radius: 12px; cursor: pointer; }
+.nb:hover { background: #f3ede3; }
+.nb-ic { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 17px; }
+.nb-h { font-size: 12px; color: var(--accent); font-weight: 600; }
+.nb-t { font-size: 13px; color: #3b4252; }
+.nb-marker { width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 2px solid; display: flex; align-items: center; justify-content: center; font-size: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.locate-btn { background: #fff; border: 0; border-radius: 10px; padding: 7px 10px; font-weight: 700; font-size: 13px; box-shadow: 0 1px 5px rgba(0,0,0,.3); cursor: pointer; }

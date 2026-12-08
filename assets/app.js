@@ -75,7 +75,9 @@
     return `https://maps.google.com/maps?output=embed&saddr=${d[0].lat},${d[0].lng}&daddr=` + d.slice(1).map((p) => `${p.lat},${p.lng}`).join("+to:");
   };
   const gPlaceEmbed = (p) => `https://maps.google.com/maps?output=embed&z=16&q=${p.lat},${p.lng}(${encodeURIComponent(p.title)})`;
-  let mapMode = localStorage.getItem("mapMode") || "google";
+  let mapMode = localStorage.getItem("mapMode2") || "route";
+  const CAT = { shop: ["🛍️", "#d9822b"], kids: ["🧸", "#e0607a"], sight: ["🌸", "#3f8f6b"], food: ["🍙", "#c48a2c"] };
+  let nearbyMarkers = [];
   const issueNewUrl = (title) =>
     `https://github.com/${CFG.owner}/${CFG.repo}/issues/new?template=request.yml` + (title ? `&title=${encodeURIComponent(title)}` : "");
 
@@ -264,6 +266,7 @@
                 ${markerNo[i] ? `<div class="dot">${markerNo[i]}</div>` : `<div class="dot sm"></div>`}
                 <div class="card">
                   <h3><span class="type">${TYPE_ICON[it.type] || "📍"}</span>${esc(it.title)}${it.book ? `<span class="tag book">需预订</span>` : ""}</h3>
+                  ${it.hours ? `<div class="hours">🕘 ${esc(it.hours)}</div>` : ""}
                   ${it.desc ? `<p>${esc(it.desc)}</p>` : ""}
                   ${it.tips && it.tips.length ? `<ul class="tips">${it.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
                   ${it.hideMarker ? "" : `<div class="links">
@@ -275,6 +278,19 @@
             }).join("")}
           </ol>
           ${trip.fareNote ? `<p class="note">💴 ${esc(trip.fareNote)}</p>` : ""}
+          ${day.nearby && day.nearby.length ? `
+          <div class="panel nearby">
+            <h2>📍 附近还值得逛</h2>
+            <p class="intro">离今天的行程不远，有空可以顺路去。地图上用小图标标出来了，点一下看位置。</p>
+            <div class="nb-list">
+              ${day.nearby.map((nb, k) => `
+                <div class="nb" data-k="${k}">
+                  <span class="nb-ic" style="background:${(CAT[nb.cat] || CAT.sight)[1]}">${(CAT[nb.cat] || CAT.sight)[0]}</span>
+                  <div><b>${esc(nb.name)}</b><div class="nb-h">🕘 ${esc(nb.hours)}</div><div class="nb-t">${esc(nb.text)}</div></div>
+                </div>`).join("")}
+            </div>
+            ${trip.hoursNote ? `<p class="note">⚠️ ${esc(trip.hoursNote)}</p>` : ""}
+          </div>` : ""}
           <div class="map-actions">
             ${dayIdx > 0 ? `<button class="btn" data-go="${dayIdx - 1}">← 前一天</button>` : ""}
             ${dayIdx < trip.days.length - 1 ? `<button class="btn" data-go="${dayIdx + 1}">后一天 →</button>` : ""}
@@ -283,8 +299,8 @@
         </div>
         <div class="map-wrap">
           <div class="map-switch">
+            <button data-mode="route" class="${mapMode === "route" ? "on" : ""}">行程地图 + 附近好逛的</button>
             <button data-mode="google" class="${mapMode === "google" ? "on" : ""}">Google 地图</button>
-            <button data-mode="route" class="${mapMode === "route" ? "on" : ""}">编号路线图</button>
           </div>
           <iframe class="map gmap" id="gmap" loading="lazy" referrerpolicy="no-referrer-when-downgrade" style="${mapMode === "google" ? "" : "display:none"}" src="${mapMode === "google" ? gRouteEmbed(places(day.items)) : ""}"></iframe>
           <div class="map" id="map" style="${mapMode === "route" ? "" : "display:none"}"></div>
@@ -301,7 +317,7 @@
     let markers = {};
     if (mapMode === "route") markers = drawDayMap(day, markerNo);
     body.querySelectorAll(".map-switch button").forEach((b) => b.addEventListener("click", () => {
-      mapMode = b.dataset.mode; localStorage.setItem("mapMode", mapMode);
+      mapMode = b.dataset.mode; localStorage.setItem("mapMode2", mapMode);
       body.querySelectorAll(".map-switch button").forEach((x) => x.classList.toggle("on", x === b));
       gframe.style.display = mapMode === "google" ? "" : "none";
       document.getElementById("map").style.display = mapMode === "route" ? "" : "none";
@@ -322,6 +338,12 @@
         if (window.innerWidth <= 900) document.querySelector(".map-wrap").scrollIntoView({ behavior: "smooth", block: "center" });
       });
     });
+    body.querySelectorAll(".nb").forEach((el) => el.addEventListener("click", () => {
+      const nb = day.nearby[+el.dataset.k];
+      if (mapMode === "google") gframe.src = gPlaceEmbed({ lat: nb.lat, lng: nb.lng, title: nb.name });
+      else if (map && nearbyMarkers[+el.dataset.k]) { map.flyTo([nb.lat, nb.lng], 16, { duration: 0.6 }); nearbyMarkers[+el.dataset.k].openPopup(); }
+      document.querySelector(".map-wrap").scrollIntoView({ behavior: "smooth", block: "center" });
+    }));
     if (nowIdx >= 0) setTimeout(() => body.querySelector(".stop.now").scrollIntoView({ behavior: "smooth", block: "center" }), 300);
   }
 
@@ -353,7 +375,7 @@
       const ll = [it.lat, it.lng];
       pts.push(ll);
       markers[i] = L.marker(ll, { icon: numIcon(markerNo[i], day.color) })
-        .bindPopup(`<b>${esc(it.title)}</b><br>${esc(it.time)}${it.end ? " – " + esc(it.end) : ""}<br><a href="${gmap(it)}" target="_blank" rel="noopener">在 Google 地图中打开</a>`)
+        .bindPopup(`<b>${esc(it.title)}</b><br>${esc(it.time)}${it.end ? " – " + esc(it.end) : ""}${it.hours ? "<br>🕘 " + esc(it.hours) : ""}<br><a href="${gmap(it)}" target="_blank" rel="noopener">在 Google 地图中打开</a>`)
         .addTo(map);
     });
     let last = null;
@@ -372,9 +394,39 @@
       L.polyline(pts, { color: "#fff", weight: 8, opacity: 0.9 }).addTo(map);
       L.polyline(pts, { color: day.color, weight: 4, opacity: 0.95, dashArray: "8 8" }).addTo(map);
     }
-    const fit = () => { if (!map) return; map.invalidateSize(); if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 15 }); };
+    nearbyMarkers = (day.nearby || []).map((nb) => {
+      const c = CAT[nb.cat] || CAT.sight;
+      return L.marker([nb.lat, nb.lng], {
+        icon: L.divIcon({ className: "", html: `<div class="nb-marker" style="border-color:${c[1]}">${c[0]}</div>`, iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] }),
+        zIndexOffset: -100
+      }).bindPopup(`<b>${esc(nb.name)}</b><br>🕘 ${esc(nb.hours)}<br>${esc(nb.text)}<br><a href="${gmap({ lat: nb.lat, lng: nb.lng })}" target="_blank" rel="noopener">在 Google 地图中打开</a>`).addTo(map);
+    });
+    addLocate();
+    const fit = () => { if (!map) return; map.invalidateSize(); const all = pts.concat((day.nearby || []).map((n) => [n.lat, n.lng])); if (all.length) map.fitBounds(L.latLngBounds(all).pad(0.12), { maxZoom: 15 }); };
     fit(); setTimeout(fit, 150);
     return markers;
+  }
+  function addLocate() {
+    if (!navigator.geolocation) return;
+    const ctl = L.control({ position: "topright" });
+    ctl.onAdd = () => {
+      const b = L.DomUtil.create("button", "locate-btn");
+      b.type = "button"; b.textContent = "📍 我的位置";
+      L.DomEvent.disableClickPropagation(b);
+      b.onclick = () => {
+        b.textContent = "定位中…";
+        navigator.geolocation.getCurrentPosition((pos) => {
+          if (!map) return;
+          const ll = [pos.coords.latitude, pos.coords.longitude];
+          if (window._me) window._me.remove();
+          window._me = L.circleMarker(ll, { radius: 9, color: "#fff", weight: 3, fillColor: "#1a73e8", fillOpacity: 1 }).bindPopup("你在这里").addTo(map);
+          map.setView(ll, 15); window._me.openPopup();
+          b.textContent = "📍 我的位置";
+        }, () => { b.textContent = "无法定位"; setTimeout(() => (b.textContent = "📍 我的位置"), 2000); }, { enableHighAccuracy: true, timeout: 10000 });
+      };
+      return b;
+    };
+    ctl.addTo(map);
   }
   function drawOverviewMap(trip) {
     newMap(trip.center);
