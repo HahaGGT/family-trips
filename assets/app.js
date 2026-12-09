@@ -101,7 +101,7 @@
   route();
   async function route() {
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-    if (map) { map.remove(); map = null; }
+    if (map) { map.remove(); map._animatingZoom = false; map = null; } // 换页时旧地图可能还在缩放动画中，关掉以免 Leaflet 动画结束回调报错
     try {
       if (!parts.length) return await renderHome();
       await renderTrip(parts[0], parts[1] || "itinerary", parts[2]);
@@ -173,6 +173,78 @@
   }
 
   /* ---------- itinerary ---------- */
+  /* 每日竖向时间轴：算每段的出发/到达、游玩时长，并做合理性检查 */
+  const toMin = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; };
+  const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const durTxt = (m) => (m >= 60 ? `${Math.floor(m / 60)} 小时${m % 60 ? ` ${m % 60} 分` : ""}` : `${m} 分`);
+  const KIND = { sight: "play", shop: "play", walk: "play", kids: "play", food: "meal" };
+  const KIND_L = { play: ["🎡", "游玩"], meal: ["🍙", "吃饭"], move: ["🚌", "路上"], wait: ["⏳", "候车 / 机动"], other: ["🧳", "手续 / 入住 / 休息"] };
+  function analyzeDay(day) {
+    const items = day.items, rows = [];
+    let prevEnd = null;
+    items.forEach((it) => {
+      const start = toMin(it.time);
+      const dur = it.duration != null ? it.duration : it.end ? toMin(it.end) - start : 0;
+      const end = start + dur;
+      const r = { start, end, dur, kind: KIND[it.type] || "other", warn: (it.warn || []).slice(), leg: null };
+      if (it.leg) {
+        const lg = it.leg, min = lg.min || 0;
+        const dep = lg.dep ? toMin(lg.dep) : prevEnd != null ? prevEnd : start - min;
+        const arr = dep + min;
+        r.leg = { dep, arr, min, before: prevEnd != null ? dep - prevEnd : 0, after: start - arr, warn: lg.warn ? [].concat(lg.warn) : [] };
+        if (r.leg.before < 0) r.leg.warn.push({ lv: "red", text: `上一项 ${hhmm(prevEnd)} 才结束，赶不上 ${hhmm(dep)} 出发` });
+        if (r.leg.after < 0) r.leg.warn.push({ lv: "red", text: `路上要 ${min} 分，${hhmm(arr)} 才到，比计划晚 ${-r.leg.after} 分` });
+      } else if (prevEnd != null && start < prevEnd) r.warn.push({ lv: "red", text: `和上一项重叠 ${prevEnd - start} 分` });
+      if (it.open && start < toMin(it.open)) r.warn.push({ lv: "amber", text: `${it.open} 才开门，${it.time} 到要等` });
+      if (it.last && start > toMin(it.last)) r.warn.push({ lv: "red", text: `最晚 ${it.last} 入场，${it.time} 到已经进不去` });
+      if (it.close && end > toMin(it.close)) r.warn.push({ lv: "red", text: `${it.close} 关门，计划待到 ${hhmm(end)}` });
+      if (it.hours && closedOn(it.hours, day.date)) r.warn.push({ lv: "red", text: `这天（周${WEEK[wd(day.date)]}）休息` });
+      rows.push(r);
+      prevEnd = end;
+    });
+    // 出门时间：离开前一晚住处 → 到达今晚住处
+    let s = 0;
+    while (s < items.length - 1 && (items[s].hotel || items[s].atHotel) && !items[s].leg) s++;
+    const outStart = rows[s].leg ? rows[s].leg.dep : rows[s].start;
+    let e = -1;
+    for (let k = s + 1; k < items.length; k++) if (day.hotelRef && items[k].hotel === day.hotelRef) { e = k; break; }
+    const outEnd = e >= 0 ? rows[e].start : Math.max(...rows.map((r) => r.end));
+    const out = outEnd - outStart;
+    const clip = (a, b) => Math.max(0, Math.min(b, outEnd) - Math.max(a, outStart));
+    const T = { play: 0, meal: 0, move: 0, wait: 0, other: 0 };
+    rows.forEach((r) => { T[r.kind] += clip(r.start, r.end); if (r.leg) T.move += clip(r.leg.dep, r.leg.arr); });
+    T.wait = Math.max(0, out - T.play - T.meal - T.move - T.other);
+    // 汇总提醒
+    const warns = [];
+    rows.forEach((r, i) => {
+      if (r.leg) r.leg.warn.forEach((w) => warns.push(Object.assign({ where: `去「${short(items[i].title)}」的路上` }, w)));
+      r.warn.forEach((w) => warns.push(Object.assign({ where: short(items[i].title) }, w)));
+    });
+    if (out > 600) warns.push({ lv: "amber", where: "全天", text: `出门约 ${durTxt(out)}，超过 10 小时，孩子可能会累` });
+    const meals = rows.filter((r) => r.kind === "meal" && r.start < outEnd);
+    let last = meals.length && meals[0].start < outStart ? null : outStart;
+    meals.forEach((m) => {
+      if (last != null && m.start - last > 300) warns.push({ lv: "amber", where: "吃饭", text: `${hhmm(last)}–${hhmm(m.start)} 之间 ${durTxt(m.start - last)} 没安排吃饭，带点零食` });
+      last = m.end;
+    });
+    if (last != null && outEnd - last > 300) warns.push({ lv: "amber", where: "吃饭", text: `${hhmm(last)} 以后到回住处前 ${durTxt(outEnd - last)} 没安排吃饭` });
+    warns.sort((a, b) => (a.lv === b.lv ? 0 : a.lv === "red" ? -1 : 1));
+    return { rows, T, out, outStart, outEnd, warns };
+  }
+  const warnHtml = (ws) => ws.map((w) => `<div class="tl-warn ${w.lv === "red" ? "red" : "amber"}">${w.lv === "red" ? "⛔" : "⚠️"} ${esc(w.text)}</div>`).join("");
+  const warnLv = (ws) => (ws.some((w) => w.lv === "red") ? " w-red" : ws.length ? " w-amber" : "");
+  const gapRow = (m, label) => `<li class="gap"><span class="leg-ic">⏳</span><span class="gap-txt">${label} ${durTxt(m)}</span></li>`;
+  function daySummary(day, A) {
+    const ks = ["play", "meal", "move", "wait", "other"].filter((k) => A.T[k] > 0);
+    return `<div class="tl-sum">
+      <div class="tl-sum-h"><b>今天小结</b><span>出门 ${hhmm(A.outStart)}–${hhmm(A.outEnd)}，共 <b>${durTxt(A.out)}</b></span></div>
+      <div class="tl-bar">${ks.map((k) => `<span class="b-${k}" style="flex:${A.T[k]}" title="${KIND_L[k][1]} ${durTxt(A.T[k])}"></span>`).join("")}</div>
+      <div class="tl-nums">${ks.map((k) => `<span><i class="sw b-${k}"></i>${KIND_L[k][0]} ${KIND_L[k][1]} <b>${durTxt(A.T[k])}</b></span>`).join("")}</div>
+      ${A.warns.length ? `<ul class="tl-flags">${A.warns.map((w) => `<li class="${w.lv === "red" ? "red" : "amber"}"><b>${w.lv === "red" ? "⛔" : "⚠️"} ${esc(w.where)}</b>：${esc(w.text)}</li>`).join("")}</ul>` : `<p class="tl-ok">✓ 每段衔接都留了余量，没有发现不合理的地方</p>`}
+      ${day.notes && day.notes.length ? `<ul class="tl-notes">${day.notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    </div>`;
+  }
+
   function dayStrip(trip, dayIdx, ti) {
     return `<div class="strip">
       <a class="pill ${dayIdx === "all" ? "on" : ""}" href="#/${esc(trip.id)}/itinerary/all">一览</a>
@@ -192,6 +264,7 @@
     let n = 0;
     const markerNo = day.items.map((it) => (it.hideMarker || it.hotel ? null : ++n));
     const prevPlace = (i) => { for (let j = i - 1; j >= 0; j--) if (!day.items[j].hideMarker) return day.items[j]; return null; };
+    const A = analyzeDay(day);
     const bookCount = day.items.filter((x) => x.book).length;
 
     body.innerHTML = dayStrip(trip, dayIdx, ti) + `
@@ -202,28 +275,39 @@
             <h2>${esc(day.title)}</h2>
             <div class="facts">
               ${hotel ? `<span>🏨 ${esc(hotel.name)}${hotel.provisional ? " <b class='prov'>拟定</b>" : ""}</span>` : ""}
-              <span>📍 ${n} 站</span>${bookCount ? `<span>🔖 ${bookCount} 项要预订</span>` : ""}${nearby.length ? `<span>✨ 附近 ${nearby.filter((x) => !x.closed).length} 处</span>` : ""}
+              <span>📍 ${n} 站</span><span>🎡 玩 ${durTxt(A.T.play)} · 🚌 路上 ${durTxt(A.T.move)}</span>${A.warns.length ? `<span class="flagc">⚠️ ${A.warns.length} 处要注意</span>` : ""}${bookCount ? `<span>🔖 ${bookCount} 项要预订</span>` : ""}${nearby.length ? `<span>✨ 附近 ${nearby.filter((x) => !x.closed).length} 处</span>` : ""}
             </div>
             ${pend ? `<a class="banner" href="#/${esc(trip.id)}/decisions">这一天还没定：${esc(pend.title)}。下面是其中一个方案，点这里比较 →</a>` : ""}
           </div>
           <ol class="tl">
             ${day.items.map((it, i) => {
               const prev = prevPlace(i), leg = it.leg, m = leg ? MODES[leg.mode] || ["➡️", "前往", "transit"] : null;
+              const r = A.rows[i], L = r.leg;
               const legHtml = leg ? `
-                <li class="leg">
+                ${i > 0 && L.before >= 10 ? gapRow(L.before, "候车 / 机动") : ""}
+                <li class="leg${warnLv(L.warn)}">
+                  <span class="leg-t">${hhmm(L.dep)}<small>${hhmm(L.arr)}</small></span>
                   <span class="leg-ic">${m[0]}</span>
-                  <details><summary><b>${m[1]}</b>${leg.min ? ` ${leg.min} 分` : ""}${leg.fare ? ` · ${withCny(trip, leg.fare)}` : ""}<span class="leg-sum">${esc(leg.text)}</span></summary>
-                    <p>${esc(leg.text)}</p>${leg.alt ? `<p class="muted">或者：${withCny(trip, leg.alt)}</p>` : ""}
+                  <div class="leg-body">
+                  <details><summary><b>${m[1]}</b><span class="mv">路上 ${durTxt(L.min)}</span>${leg.fare ? ` · ${withCny(trip, leg.fare)}` : ""}<span class="leg-sum">${esc(leg.text)}</span></summary>
+                    <p>${esc(leg.text)}</p>
+                    ${leg.steps ? `<ol class="steps">${leg.steps.map((x) => `<li><span>${(MODES[x.mode] || ["➡️"])[0]}</span>${esc(x.text)}${x.min ? `<b>${x.min} 分</b>` : ""}</li>`).join("")}</ol>` : ""}
+                    ${leg.alt ? `<p class="muted">或者：${withCny(trip, leg.alt)}</p>` : ""}
                     ${prev && !it.hideMarker && (prev.lat !== it.lat || prev.lng !== it.lng) ? `<a href="${gdir(prev, it, m[2])}" target="_blank" rel="noopener">在 Google 地图导航 ↗</a>` : ""}
                   </details>
-                </li>` : "";
+                  ${warnHtml(L.warn)}
+                  </div>
+                </li>
+                ${L.after >= 10 ? gapRow(L.after, "机动 / 排队") : ""}` : (i > 0 && r.start - A.rows[i - 1].end >= 10 ? gapRow(r.start - A.rows[i - 1].end, "空档") : "");
               return legHtml + `
-                <li class="stop ${i === nowIdx ? "now" : ""}" data-i="${i}">
-                  <div class="t">${esc(it.time)}${it.end ? `<small>${esc(it.end)}</small>` : ""}</div>
+                <li class="stop k-${r.kind}${warnLv(r.warn)} ${i === nowIdx ? "now" : ""}" data-i="${i}">
+                  <div class="t">${esc(it.time)}${r.dur ? `<small>${hhmm(r.end)}</small>` : ""}</div>
                   <div class="no">${markerNo[i] || (it.hotel ? "🏨" : "·")}</div>
                   <div class="box">
                     <div class="ttl">${esc(it.title)}${it.book ? `<span class="tag">预订</span>` : ""}</div>
+                    ${r.dur ? `<div class="dur">${KIND_L[r.kind][0]} ${KIND_L[r.kind][1]} ${durTxt(r.dur)}</div>` : ""}
                     ${it.hours ? `<div class="sub">🕘 ${esc(it.hours)}</div>` : ""}
+                    ${warnHtml(r.warn)}
                     <div class="more">
                       ${it.desc ? `<p>${esc(it.desc)}</p>` : ""}
                       ${it.tips && it.tips.length ? `<ul>${it.tips.map((x) => `<li>${withCny(trip, x)}</li>`).join("")}</ul>` : ""}
@@ -233,6 +317,7 @@
                 </li>`;
             }).join("")}
           </ol>
+          ${daySummary(day, A)}
           <p class="note">点一站展开详情。${trip.fareNote ? esc(trip.fareNote) : ""}</p>
           ${nearby.length ? `
           <details class="near" open>
