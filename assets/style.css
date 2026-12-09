@@ -82,6 +82,11 @@ td .dot { margin-right: 6px; }
 /* ---------- split layout ---------- */
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 20px; align-items: start; }
 .map-col { position: sticky; top: 108px; }
+/* 每天页面：电脑上 左=标题+时间线，右=地图（滚动时地图一直在）；手机上 标题 → 地图 → 时间线 */
+.day-split { grid-template-areas: "head map" "body map"; row-gap: 0; }
+.day-split > .day-head { grid-area: head; }
+.day-split > .day-body { grid-area: body; }
+.day-split > .map-col { grid-area: map; }
 .map { isolation: isolate; width: 100%; height: calc(100vh - 190px); min-height: 420px; border: 1px solid var(--line); border-radius: var(--radius); background: #eceeef; display: block; }
 iframe.map { border: 1px solid var(--line); }
 .seg { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; font-size: 13px; }
@@ -259,7 +264,7 @@ ul.plain li { margin: 2px 0; }
 .area { transform: translate(-50%, -50%); display: inline-block; white-space: nowrap; font-weight: 800; color: rgba(29,31,35,.38); letter-spacing: .15em; text-shadow: 0 0 3px #fff, 0 0 6px #fff; pointer-events: none; }
 .area.lv1 { font-size: 15px; }
 .area.lv2 { font-size: 12px; }
-.z-far .area.lv2, .z-far .leaflet-tooltip.lbl { display: none; }
+.z-far .area.lv2 { display: none; }
 .hotel-mk { transform: translate(-50%, -50%); display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; background: var(--ink); color: #fff; font: 700 12px var(--font); padding: 3px 8px; border-radius: 8px; box-shadow: 0 1px 5px rgba(0,0,0,.3); }
 .hotel-mk small { background: #f6c453; color: var(--ink); border-radius: 4px; padding: 0 4px; font-size: 10px; }
 .leg-mk { transform: translate(-50%, -50%); display: inline-block; white-space: nowrap; background: #fff; border-radius: 8px; padding: 0 5px; font: 700 10px/16px var(--font); color: #3d4148; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
@@ -274,8 +279,10 @@ ul.plain li { margin: 2px 0; }
   .budget-side { position: static; }
   .budget-side .kpis { grid-template-columns: repeat(3, 1fr); }
   .split { grid-template-columns: 1fr; }
-  .map-col { position: relative; top: 0; order: -1; }
+  .map-col { position: relative; top: 0; }
   .map { height: 44vh; min-height: 260px; }
+  .day-split { grid-template-areas: "head" "map" "body"; row-gap: 12px; }
+  .day-split .tl { margin-top: 0; }
   .tabs { top: 52px; }
   .stats { width: 100%; }
   .stat { flex: 1; min-width: 70px; }
@@ -302,6 +309,12 @@ ul.plain li { margin: 2px 0; }
   .tab.on .tab-ic { filter: none; opacity: 1; }
   .tab i { position: absolute; top: 3px; left: calc(50% + 6px); margin: 0; min-width: 16px; line-height: 16px; font-size: 10px; padding: 0 4px; }
   .map-col { top: 0; }
+  .map { height: 40vh; }
+  .leaflet-control-zoom { display: none; }
+  /* 除了“一览”，其它页面顶部只留标题，省出屏幕 */
+  .trip-head.compact { padding: 10px 0 8px; }
+  .trip-head.compact h1 { font-size: 17px; }
+  .trip-head.compact p, .trip-head.compact .stats { display: none; }
   .subnav { top: 52px; }
   .card[id^="g-"], .dec { scroll-margin-top: 110px; }
   .budget-side .kpis { grid-template-columns: 1fr 1fr 1fr; gap: 6px; }

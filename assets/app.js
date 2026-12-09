@@ -152,7 +152,7 @@
     const badge = { decisions: openDec, todo: soon };
 
     app.innerHTML = `
-      <header class="trip-head">
+      <header class="trip-head ${tab === "itinerary" && (sub === "all" || (sub === undefined && ti < 0)) ? "" : "compact"}">
         <div>
           <h1>${esc(trip.emoji)} ${esc(trip.title)}</h1>
           <p class="muted">${esc(trip.subtitle)}${trip.travelers ? " · " + esc(trip.travelers) : ""}</p>
@@ -198,8 +198,7 @@
     const bookCount = day.items.filter((x) => x.book).length;
 
     body.innerHTML = dayStrip(trip, dayIdx, ti) + `
-      <div class="split" style="--c:${day.color}">
-        <div class="col">
+      <div class="split day-split" style="--c:${day.color}">
           <div class="day-head">
             <div class="day-nav">
               ${dayIdx > 0 ? `<a href="#/${esc(trip.id)}/itinerary/${dayIdx - 1}" aria-label="前一天" title="前一天">‹</a>` : `<span></span>`}
@@ -213,6 +212,7 @@
             </div>
             ${pend ? `<a class="banner" href="#/${esc(trip.id)}/decisions">这一天还没定：${esc(pend.title)}。下面是其中一个方案，点这里比较 →</a>` : ""}
           </div>
+        <div class="col day-body">
           <ol class="tl">
             ${day.items.map((it, i) => {
               const prev = prevPlace(i), leg = it.leg, m = leg ? MODES[leg.mode] || ["➡️", "前往", "transit"] : null;
@@ -376,8 +376,24 @@
     L.control.layers({ "简洁": clean, "详细街道": street }, { "中文地名": areas, "山手线（绿色环线）": yam, "酒店": hotels }, { position: "bottomright" }).addTo(map);
     map.on("click", () => map.scrollWheelZoom.enable());
     map.on("zoomend", () => map.getContainer().classList.toggle("z-far", map.getZoom() < 12));
+    map.on("zoomend moveend overlayadd baselayerchange", () => requestAnimationFrame(declutter));
     addLocate();
     return map;
+  }
+  // 地图上的文字互相压住时，按重要性只留一个：站名 > 酒店 > 交通时间 > 地名
+  function declutter() {
+    if (!map) return;
+    const root = map.getContainer(), kept = [];
+    const hit = (r) => kept.some((k) => r.left - 2 < k.right && r.right + 2 > k.left && r.top - 1 < k.bottom && r.bottom + 1 > k.top);
+    root.querySelectorAll(".num, .leaflet-control").forEach((el) => kept.push(el.getBoundingClientRect()));
+    [".hotel-mk", ".leaflet-tooltip.lbl", ".leg-mk", ".spot", ".area.lv1", ".area.lv2"].forEach((sel) => {
+      root.querySelectorAll(sel).forEach((el) => {
+        el.style.visibility = "";
+        const r = el.getBoundingClientRect();
+        if (!r.width) return;
+        if (sel !== ".spot" && hit(r)) el.style.visibility = "hidden"; else kept.push(r);
+      });
+    });
   }
   function addLocate() {
     if (!navigator.geolocation) return;
