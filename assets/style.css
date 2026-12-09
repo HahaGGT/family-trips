@@ -351,3 +351,10 @@ ul.plain li { margin: 2px 0; }
 .opts th:nth-child(2) { width: 22%; }
 .opts td.nowrap { white-space: normal; }
 .budget .kind { white-space: nowrap; }
+
+/* ---------- offline ---------- */
+.offline-tag { margin-right: auto; flex: none; font-size: 11px; font-weight: 700; color: var(--warn); background: #fdf0dc; padding: 2px 8px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.offline-tag[hidden] { display: none; }
+.offline-card p { margin: 8px 0 0; font-size: 13px; color: #3d4148; }
+.offline-card .btn:disabled { opacity: .5; cursor: default; }
+@media (display-mode: standalone) { .topbar { padding-top: env(safe-area-inset-top); height: calc(52px + env(safe-area-inset-top)); } }

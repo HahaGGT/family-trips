@@ -29,6 +29,13 @@
 
   document.getElementById("site-title").textContent = CFG.siteTitle || "我们家的旅行计划";
 
+  /* ---------- 离线 ---------- */
+  const canOffline = "serviceWorker" in navigator && /^https?:$/.test(location.protocol);
+  if (canOffline) navigator.serviceWorker.register("sw.js").catch((e) => console.warn("sw", e));
+  const offTag = document.getElementById("offline-tag");
+  const showNet = () => { if (offTag) offTag.hidden = navigator.onLine; };
+  window.addEventListener("online", showNet); window.addEventListener("offline", showNet); showNet();
+
   /* ---------- helpers ---------- */
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   async function getJSON(url) {
@@ -330,6 +337,12 @@
               </a></li>`;
             }).join("")}
           </ol>
+          ${canOffline ? `<details class="near offline-card"><summary>📶 在日本没信号也能用</summary>
+            <p>1. 把网站加到手机主屏幕：iPhone 用 Safari 打开 → 点「分享」→「添加到主屏幕」；安卓用 Chrome → 右上角菜单 →「添加到主屏幕」。</p>
+            <p>2. 出发前连着 Wi-Fi 点下面的按钮，把每天的地图存到手机里（约 ${Math.round(offlineTileUrls(trip).length * 9 / 1024)} MB）。行程、决策、预订、预算这些文字内容打开过一次就会自动存下。</p>
+            <div class="row-btns"><button class="btn" type="button" id="save-offline">存下全部地图</button><span class="note" id="offline-msg">${localStorage.getItem("offline:" + trip.id) ? "上次存于 " + localStorage.getItem("offline:" + trip.id) : ""}</span></div>
+            <p class="note">Google 地图和“请求”页需要联网；“我的位置”离线也能用（靠手机 GPS）。</p>
+          </details>` : ""}
           ${(trip.assumptions || []).length ? `<details class="near"><summary>规划时的前提</summary><ul class="plain">${trip.assumptions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></details>` : ""}
         </div>
         <div class="col map-col">
@@ -338,6 +351,8 @@
         </div>
       </div>`;
     const fitTo = drawOverviewMap(trip, regs);
+    const sv = document.getElementById("save-offline");
+    if (sv) sv.addEventListener("click", () => saveOffline(trip, sv, document.getElementById("offline-msg")));
     body.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
       body.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b));
       fitTo(b.dataset.r === "all" ? null : regs[+b.dataset.r]);
@@ -354,11 +369,48 @@
   }
 
   /* ---------- maps ---------- */
+  const TILES = [
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}"
+  ];
+  // 出发前一键把每天要看的地图存到手机：全程 z9–11，每天的范围 z12–15，每一站周围 z16
+  function offlineTileUrls(trip) {
+    const tx = (lng, z) => Math.floor(((lng + 180) / 360) * 2 ** z);
+    const ty = (lat, z) => { const r = (lat * Math.PI) / 180; return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z); };
+    const keys = new Set();
+    const box = (s, w, n, e, z0, z1) => { for (let z = z0; z <= z1; z++) for (let x = tx(w, z); x <= tx(e, z); x++) for (let y = ty(n, z); y <= ty(s, z); y++) keys.add(`${z}/${y}/${x}`); };
+    const all = [];
+    trip.days.forEach((d) => {
+      const pts = places(d.items);
+      if (!pts.length) return;
+      all.push(...pts);
+      // 每天：以各站为单位，按 2 公里范围存（跨城市的那天不会把中间整段都存下来）
+      pts.forEach((p) => { const dy = 0.02, dx = 0.025; box(p.lat - dy, p.lng - dx, p.lat + dy, p.lng + dx, 12, 15); box(p.lat - 0.004, p.lng - 0.005, p.lat + 0.004, p.lng + 0.005, 16, 16); });
+    });
+    if (all.length) { const la = all.map((p) => p.lat), ln = all.map((p) => p.lng); box(Math.min(...la), Math.min(...ln), Math.max(...la), Math.max(...ln), 9, 11); }
+    const out = [];
+    keys.forEach((k) => { const [z, y, x] = k.split("/"); TILES.forEach((t) => out.push(t.replace("{z}", z).replace("{y}", y).replace("{x}", x))); });
+    return out;
+  }
+  async function saveOffline(trip, btn, msg) {
+    const reg = await navigator.serviceWorker.ready;
+    if (!reg.active) { msg.textContent = "请刷新一次页面再试"; return; }
+    const urls = offlineTileUrls(trip);
+    btn.disabled = true;
+    const ch = new MessageChannel();
+    ch.port1.onmessage = ({ data }) => {
+      msg.textContent = data.end ? (data.failed === data.total ? "没连上网，连上 Wi-Fi 再点一次" : data.failed ? `存好了，有 ${data.failed} 张没下载成功，可以连上网再点一次` : "全部存好了，没信号也能看每天的地图 ✓") : `正在存 ${data.done} / ${data.total}…`;
+      if (data.end) { btn.disabled = false; localStorage.setItem("offline:" + trip.id, new Date().toISOString().slice(0, 10)); }
+    };
+    reg.active.postMessage({ type: "prefetch", urls }, [ch.port2]);
+    // 行程数据也刷新一份
+    caches.open("data").then((c) => c.addAll(["trips/index.json", `trips/${trip.id}.json`])).catch(() => {});
+  }
   function newMap(trip) {
     map = L.map("map", { zoomControl: true, scrollWheelZoom: false }).setView([35.68, 139.76], 12);
     const clean = L.layerGroup([
-      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 16, maxZoom: 19, attribution: "Tiles &copy; Esri" }),
-      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 16, maxZoom: 19, opacity: 0.6 })
+      L.tileLayer(TILES[0], { maxNativeZoom: 16, maxZoom: 19, attribution: "Tiles &copy; Esri" }),
+      L.tileLayer(TILES[1], { maxNativeZoom: 16, maxZoom: 19, opacity: 0.6 })
     ]);
     const street = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
     clean.addTo(map);
