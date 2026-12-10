@@ -6,12 +6,20 @@
   <title>我们家的旅行计划</title>
   <meta name="description" content="家庭旅行行程、地图与规划请求">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧳</text></svg>">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#1d1f23">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="旅行计划">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="assets/style.css?v=12">
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="#/">🧳 <span id="site-title">我们家的旅行计划</span></a>
+    <span class="offline-tag" id="offline-tag" hidden>离线中</span>
     <nav class="topnav" id="topnav"></nav>
   </header>
   <main id="app"><div class="loading">加载中…</div></main>
